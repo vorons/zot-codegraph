@@ -2,7 +2,9 @@ package main
 
 import (
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestBuildCmdWithProjDir(t *testing.T) {
@@ -78,5 +80,61 @@ func TestRunCGSuccess(t *testing.T) {
 	}
 	if len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, "1.") {
 		t.Fatalf("runCG(version) = %q, want version string", res.Content[0].Text)
+	}
+}
+
+func TestDebouncerCoalescesRapidTriggers(t *testing.T) {
+	var mu sync.Mutex
+	var count int
+
+	d := NewDebouncer(50*time.Millisecond, func() {
+		mu.Lock()
+		count++
+		mu.Unlock()
+	})
+
+	// Three rapid triggers — should coalesce into one execution.
+	d.Trigger()
+	d.Trigger()
+	d.Trigger()
+
+	time.Sleep(120 * time.Millisecond)
+
+	mu.Lock()
+	got := count
+	mu.Unlock()
+	if got != 1 {
+		t.Fatalf("expected 1 execution after coalesced triggers, got %d", got)
+	}
+}
+
+func TestDebouncerFirstTriggerNoPanic(t *testing.T) {
+	// First call to Trigger on a fresh Debouncer (timer is nil).
+	d := NewDebouncer(10*time.Millisecond, func() {})
+	d.Trigger()
+	time.Sleep(20 * time.Millisecond)
+}
+
+func TestDebouncerSequentialTriggers(t *testing.T) {
+	var mu sync.Mutex
+	var calls []int
+
+	d := NewDebouncer(30*time.Millisecond, func() {
+		mu.Lock()
+		calls = append(calls, len(calls)+1)
+		mu.Unlock()
+	})
+
+	d.Trigger()
+	time.Sleep(60 * time.Millisecond) // let first fire
+
+	d.Trigger()
+	time.Sleep(60 * time.Millisecond) // let second fire
+
+	mu.Lock()
+	got := len(calls)
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("expected 2 sequential executions, got %d", got)
 	}
 }

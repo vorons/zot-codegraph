@@ -1,8 +1,12 @@
 package main
 
+// Compiled binary (zot-codegraph) is platform-specific.
+// Cross-compile with: GOOS=linux GOARCH=amd64 go build -o zot-codegraph .
+
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -12,13 +16,43 @@ import (
 	"github.com/patriceckhart/zot/packages/agent/ext"
 )
 
+const execTimeout = 30 * time.Second
+
+// Debouncer wraps a function with a debounce timer.
+// Multiple rapid Trigger() calls reset the timer so fn runs once
+// after the last trigger.
+// ponytail: single-goroutine safe via mu; does not guarantee
+// execution if Stop is called externally (not exposed).
+type Debouncer struct {
+	delay time.Duration
+	fn    func()
+	mu    sync.Mutex
+	timer *time.Timer
+}
+
+// NewDebouncer creates a Debouncer that calls fn after delay
+// from the last Trigger() call.
+func NewDebouncer(delay time.Duration, fn func()) *Debouncer {
+	return &Debouncer{delay: delay, fn: fn}
+}
+
+// Trigger schedules a call to fn after the debounce delay.
+// If Trigger is called again before fn fires, the timer resets.
+func (d *Debouncer) Trigger() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.timer != nil {
+		d.timer.Stop()
+	}
+	d.timer = time.AfterFunc(d.delay, d.fn)
+}
+
 func main() {
 	e := ext.New("zot-codegraph", "1.2.0")
 
 	var (
-		mu        sync.Mutex
-		projDir   string
-		syncTimer *time.Timer
+		mu      sync.Mutex
+		projDir string
 	)
 
 	getProjDir := func() string {
@@ -27,30 +61,24 @@ func main() {
 		return projDir
 	}
 
-	// scheduleSync triggers a debounced codegraph sync (2s after last trigger).
-	// Safe to call from any goroutine.
-	scheduleSync := func() {
+	// Warn early if the codegraph binary isn't in PATH.
+	if _, err := exec.LookPath("codegraph"); err != nil {
+		e.Logf("warn: codegraph binary not found in PATH — tools and auto-sync will fail: %v", err)
+	}
+
+	// autoSync triggers a debounced codegraph sync (2s after last edit/write/bash).
+	autoSync := NewDebouncer(2*time.Second, func() {
 		pd := getProjDir()
 		if pd == "" {
 			return
 		}
-		mu.Lock()
-		if syncTimer != nil {
-			syncTimer.Stop()
+		out, err := execCodegraph("sync", pd)
+		if err != nil {
+			e.Logf("auto-sync: %v — %s", err, strings.TrimSpace(string(out)))
+		} else {
+			e.Logf("auto-sync: done — %s", strings.TrimSpace(string(out)))
 		}
-		syncTimer = time.AfterFunc(2*time.Second, func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, "codegraph", "sync", pd)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				e.Logf("auto-sync: %v — %s", err, strings.TrimSpace(string(out)))
-			} else {
-				e.Logf("auto-sync: done — %s", strings.TrimSpace(string(out)))
-			}
-		})
-		mu.Unlock()
-	}
+	})
 
 	e.OnHello(func(host ext.HostInfo) {
 		mu.Lock()
@@ -62,7 +90,7 @@ func main() {
 	e.InterceptToolCallX(func(tool string, args json.RawMessage) ext.ToolCallDecision {
 		switch tool {
 		case "edit", "write", "bash":
-			scheduleSync()
+			autoSync.Trigger()
 		}
 		return ext.ToolCallDecision{}
 	})
@@ -70,16 +98,17 @@ func main() {
 	// Slash command: /codegraph [sync|status|files|reindex]
 	e.Command("codegraph", "CodeGraph utilities: sync, status, files, reindex",
 		func(args string) ext.Response {
-			args = strings.TrimSpace(args)
+			// strings.Fields trims and splits, no prior TrimSpace needed.
 			parts := strings.Fields(args)
 			if len(parts) == 0 {
 				return ext.Errorf("usage: /codegraph [sync|status|files|reindex]")
 			}
-			sub := parts[0]
+			subcmd := parts[0]
 			pd := getProjDir()
 
-			switch sub {
+			switch subcmd {
 			case "sync":
+				// codegraph sync takes path as positional arg, not --path
 				cmd := []string{"sync"}
 				if pd != "" {
 					cmd = append(cmd, pd)
@@ -91,6 +120,7 @@ func main() {
 				return ext.Display(out)
 
 			case "status":
+				// codegraph status takes path as positional arg, not --path
 				cmd := []string{"status"}
 				if pd != "" {
 					cmd = append(cmd, pd)
@@ -102,6 +132,7 @@ func main() {
 				return ext.Display(out)
 
 			case "files":
+				// codegraph files uses --path, not positional
 				cmd := buildCmd(pd, "files")
 				out, err := runCGCapture(cmd)
 				if err != nil {
@@ -110,6 +141,7 @@ func main() {
 				return ext.Display(out)
 
 			case "reindex":
+				// codegraph index takes path as positional arg, not --path
 				cmd := []string{"index"}
 				if pd != "" {
 					cmd = append(cmd, pd)
@@ -121,7 +153,7 @@ func main() {
 				return ext.Display(out)
 
 			default:
-				return ext.Errorf("unknown subcommand %q — use sync, status, files, or reindex", sub)
+				return ext.Errorf("unknown subcommand %q — use sync, status, files, or reindex", subcmd)
 			}
 		},
 	)
@@ -476,6 +508,13 @@ func main() {
 	}
 }
 
+// execCodegraph runs the codegraph CLI with the given args and a 30s timeout.
+func execCodegraph(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "codegraph", args...).CombinedOutput()
+}
+
 // buildCmd builds the base codegraph CLI args with the subcommand and --path.
 func buildCmd(projDir string, subcmd string) []string {
 	cmd := []string{subcmd}
@@ -485,37 +524,25 @@ func buildCmd(projDir string, subcmd string) []string {
 	return cmd
 }
 
-// runCG shells out to the codegraph CLI with a 30s timeout and returns the result.
+// runCG shells out to the codegraph CLI and returns a ToolResult.
 func runCG(args []string) ext.ToolResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "codegraph", args...)
-	out, err := cmd.CombinedOutput()
+	s, err := runCGCapture(args)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return ext.TextErrorResult(msg)
+		return ext.TextErrorResult(err.Error())
 	}
-	return ext.TextResult(string(out))
+	return ext.TextResult(s)
 }
 
 // runCGCapture is like runCG but returns (string, error) for use in
 // slash-command handlers where we need ext.Response, not ext.ToolResult.
 func runCGCapture(args []string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "codegraph", args...)
-	out, err := cmd.CombinedOutput()
+	out, err := execCodegraph(args...)
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("%s", msg)
+		return "", errors.New(msg)
 	}
 	return string(out), nil
 }
