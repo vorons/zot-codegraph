@@ -48,7 +48,7 @@ func (d *Debouncer) Trigger() {
 }
 
 func main() {
-	e := ext.New("zot-codegraph", "1.2.0")
+	e := ext.New("zot-codegraph", "1.3.0")
 
 	var (
 		mu      sync.Mutex
