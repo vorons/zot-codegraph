@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -186,6 +188,9 @@ func main() {
 			if in.Query == "" {
 				return ext.TextErrorResult("query is required")
 			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
+			}
 			cmd := buildCmd(getProjDir(), "query")
 			if in.Limit > 0 {
 				cmd = append(cmd, "--limit", fmt.Sprintf("%d", in.Limit))
@@ -226,6 +231,9 @@ func main() {
 			if in.Query == "" {
 				return ext.TextErrorResult("query is required")
 			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
+			}
 			cmd := buildCmd(getProjDir(), "explore")
 			if in.MaxFiles > 0 {
 				cmd = append(cmd, "--max-files", fmt.Sprintf("%d", in.MaxFiles))
@@ -259,6 +267,9 @@ func main() {
 			}
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
+			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "impact")
 			if in.Depth > 0 {
@@ -299,6 +310,9 @@ func main() {
 			if in.Name == "" && in.File == "" {
 				return ext.TextErrorResult("either name or file is required")
 			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
+			}
 			cmd := buildCmd(getProjDir(), "node")
 			if in.File != "" {
 				cmd = append(cmd, "--file", in.File)
@@ -337,6 +351,9 @@ func main() {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return ext.TextErrorResult("invalid arguments: " + err.Error())
 			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
+			}
 			cmd := buildCmd(getProjDir(), "files")
 			if in.MaxDepth > 0 {
 				cmd = append(cmd, "--max-depth", fmt.Sprintf("%d", in.MaxDepth))
@@ -373,6 +390,9 @@ func main() {
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
 			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
+			}
 			cmd := buildCmd(getProjDir(), "callers")
 			if in.Limit > 0 {
 				cmd = append(cmd, "--limit", fmt.Sprintf("%d", in.Limit))
@@ -408,6 +428,9 @@ func main() {
 			}
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
+			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "callees")
 			if in.Limit > 0 {
@@ -446,6 +469,9 @@ func main() {
 			}
 			if in.Files == "" {
 				return ext.TextErrorResult("files is required")
+			}
+			if err := requireDB(getProjDir()); err != nil {
+				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "affected")
 			if in.Depth > 0 {
@@ -506,6 +532,19 @@ func main() {
 	if err := e.Run(); err != nil {
 		e.Logf("fatal: %v", err)
 	}
+}
+
+// requireDB checks that the codegraph database exists in the project.
+// Read-only tools call this to fail fast with a helpful message
+// instead of letting the CLI fail opaquely.
+func requireDB(projDir string) error {
+	if projDir == "" {
+		return errors.New("project directory unknown — extension may still be initializing")
+	}
+	if _, err := os.Stat(filepath.Join(projDir, ".codegraph", "codegraph.db")); err != nil {
+		return errors.New("codegraph database not found — run `codegraph init` in the project root first")
+	}
+	return nil
 }
 
 // execCodegraph runs the codegraph CLI with the given args and a 30s timeout.
