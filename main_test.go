@@ -1,8 +1,11 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -113,6 +116,114 @@ func TestDebouncerFirstTriggerNoPanic(t *testing.T) {
 	d := NewDebouncer(10*time.Millisecond, func() {})
 	d.Trigger()
 	time.Sleep(20 * time.Millisecond)
+}
+
+func TestEnsureDB_EmptyProjDir(t *testing.T) {
+	err := ensureDB("")
+	if err == nil {
+		t.Fatal("expected error for empty projDir")
+	}
+	if !strings.Contains(err.Error(), "project directory unknown") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+func TestEnsureDB_NoDatabase_ShowsInitError(t *testing.T) {
+	// When codegraph CLI is unavailable, ensureDB returns an init error.
+	dir := t.TempDir()
+	err := ensureDB(dir)
+	// codegraph may or may not be installed in the test env.
+	// Either way, the error should mention "auto-init" or be nil.
+	if err != nil && !strings.Contains(err.Error(), "auto-init") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+func TestEnsureDB_Success(t *testing.T) {
+	dir := t.TempDir()
+	err := os.MkdirAll(filepath.Join(dir, ".codegraph"), 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".codegraph", "codegraph.db"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureDB(dir); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+}
+
+func TestAutoSyncInterceptorTriggersOnEditWriteBash(t *testing.T) {
+	var mu sync.Mutex
+	var triggered int
+
+	d := NewDebouncer(10*time.Millisecond, func() {
+		mu.Lock()
+		triggered++
+		mu.Unlock()
+	})
+
+	// Simulate the InterceptToolCallX closure from main().
+	interceptor := func(tool string) {
+		switch tool {
+		case "edit", "write", "bash":
+			d.Trigger()
+		}
+	}
+
+	// edit should trigger.
+	interceptor("edit")
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	if triggered != 1 {
+		t.Fatalf("expected 1 trigger after edit, got %d", triggered)
+	}
+	mu.Unlock()
+
+	// write should trigger.
+	interceptor("write")
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	if triggered != 2 {
+		t.Fatalf("expected 2 triggers after write, got %d", triggered)
+	}
+	mu.Unlock()
+
+	// bash should trigger.
+	interceptor("bash")
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	if triggered != 3 {
+		t.Fatalf("expected 3 triggers after bash, got %d", triggered)
+	}
+	mu.Unlock()
+}
+
+func TestAutoSyncInterceptorDoesNotTriggerOnOtherTools(t *testing.T) {
+	var triggered atomic.Int32
+
+	d := NewDebouncer(10*time.Millisecond, func() {
+		triggered.Store(1)
+	})
+
+	interceptor := func(tool string) {
+		switch tool {
+		case "edit", "write", "bash":
+			d.Trigger()
+		}
+	}
+
+	// Non-matching tools should not trigger the debouncer.
+	interceptor("read")
+	interceptor("skill")
+	interceptor("codegraph_search")
+	interceptor("codegraph_explore")
+	time.Sleep(30 * time.Millisecond)
+
+	if triggered.Load() != 0 {
+		t.Fatal("expected no trigger for non-edit/write/bash tools")
+	}
 }
 
 func TestDebouncerSequentialTriggers(t *testing.T) {

@@ -1,8 +1,8 @@
 {
   "name": "zot-codegraph",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "exec": "./zot-codegraph",
   "language": "go",
-  "description": "CodeGraph LLM tools — search, explore, impact, callers/callees, files, affected, sync, status; auto-sync; /codegraph slash command",
+  "description": "CodeGraph LLM tools — search, explore, impact, callers/callees, files, affected, sync, status; auto-sync; auto-init; /codegraph slash command",
   "enabled": true
 }

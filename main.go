@@ -74,6 +74,10 @@ func main() {
 		if pd == "" {
 			return
 		}
+		if err := ensureDB(pd); err != nil {
+			e.Logf("auto-sync: ensureDB failed: %v", err)
+			return
+		}
 		out, err := execCodegraph("sync", pd)
 		if err != nil {
 			e.Logf("auto-sync: %v — %s", err, strings.TrimSpace(string(out)))
@@ -188,7 +192,7 @@ func main() {
 			if in.Query == "" {
 				return ext.TextErrorResult("query is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "query")
@@ -231,7 +235,7 @@ func main() {
 			if in.Query == "" {
 				return ext.TextErrorResult("query is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "explore")
@@ -268,7 +272,7 @@ func main() {
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "impact")
@@ -310,7 +314,7 @@ func main() {
 			if in.Name == "" && in.File == "" {
 				return ext.TextErrorResult("either name or file is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "node")
@@ -351,7 +355,7 @@ func main() {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return ext.TextErrorResult("invalid arguments: " + err.Error())
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "files")
@@ -390,7 +394,7 @@ func main() {
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "callers")
@@ -429,7 +433,7 @@ func main() {
 			if in.Symbol == "" {
 				return ext.TextErrorResult("symbol is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "callees")
@@ -470,7 +474,7 @@ func main() {
 			if in.Files == "" {
 				return ext.TextErrorResult("files is required")
 			}
-			if err := requireDB(getProjDir()); err != nil {
+			if err := ensureDB(getProjDir()); err != nil {
 				return ext.TextErrorResult(err.Error())
 			}
 			cmd := buildCmd(getProjDir(), "affected")
@@ -534,15 +538,24 @@ func main() {
 	}
 }
 
-// requireDB checks that the codegraph database exists in the project.
-// Read-only tools call this to fail fast with a helpful message
-// instead of letting the CLI fail opaquely.
-func requireDB(projDir string) error {
+// ensureDB ensures the codegraph database exists in the project.
+// If missing, it auto-initializes via `codegraph init`.
+func ensureDB(projDir string) error {
 	if projDir == "" {
 		return errors.New("project directory unknown — extension may still be initializing")
 	}
-	if _, err := os.Stat(filepath.Join(projDir, ".codegraph", "codegraph.db")); err != nil {
-		return errors.New("codegraph database not found — run `codegraph init` in the project root first")
+	dbPath := filepath.Join(projDir, ".codegraph", "codegraph.db")
+	if _, err := os.Stat(dbPath); err == nil {
+		return nil
+	}
+	// Database doesn't exist — auto-init.
+	out, err := execCodegraph("init", projDir)
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("auto-init failed: %s", msg)
 	}
 	return nil
 }
