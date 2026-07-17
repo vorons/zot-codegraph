@@ -50,7 +50,7 @@ func (d *Debouncer) Trigger() {
 }
 
 func main() {
-	e := ext.New("zot-codegraph", "1.6.1")
+	e := ext.New("zot-codegraph", "1.6.2")
 
 	var (
 		mu      sync.Mutex
@@ -357,7 +357,7 @@ func main() {
 			"type": "object",
 			"properties": {
 				"max_depth": {"type": "integer", "description": "Maximum directory depth for tree"},
-				"filter": {"type": "string", "description": "Filter to files under this directory"}
+				"filter": {"type": "string", "description": "Filter files: plain path prefix, or a glob pattern if it contains * or ?"}
 			}
 		}`),
 		func(args json.RawMessage) ext.ToolResult {
@@ -376,7 +376,11 @@ func main() {
 				cmd = append(cmd, "--max-depth", fmt.Sprintf("%d", in.MaxDepth))
 			}
 			if in.Filter != "" {
-				cmd = append(cmd, "--filter", in.Filter)
+				if strings.ContainsAny(in.Filter, "*?") {
+					cmd = append(cmd, "--pattern", in.Filter)
+				} else {
+					cmd = append(cmd, "--filter", in.Filter)
+				}
 			}
 			e.Logf("files: max_depth=%d filter=%q", in.MaxDepth, in.Filter)
 			return runCG(cmd)

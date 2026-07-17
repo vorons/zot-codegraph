@@ -1,6 +1,6 @@
 {
   "name": "zot-codegraph",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "exec": "./zot-codegraph",
   "language": "go",
   "description": "CodeGraph LLM tools — search, explore, impact, node, files, callers/callees, affected, sync, status; auto-sync; auto-init; /codegraph slash command; read interception for indexed files",
