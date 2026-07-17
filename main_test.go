@@ -37,7 +37,6 @@ func TestBuildCmdEmptyProjDir(t *testing.T) {
 }
 
 func TestBuildCmdForNewSubcommands(t *testing.T) {
-	// Verify that buildCmd works for all new subcommands that use --path.
 	for _, sub := range []string{"files", "callers", "callees", "affected"} {
 		args := buildCmd("/proj", sub)
 		if len(args) < 2 || args[0] != sub || args[1] != "--path" || args[2] != "/proj" {
@@ -47,7 +46,6 @@ func TestBuildCmdForNewSubcommands(t *testing.T) {
 }
 
 func TestRunCGCaptureWithCodegraph(t *testing.T) {
-	// Integration smoke-test: call "codegraph version".
 	out, err := runCGCapture([]string{"version"})
 	if err != nil {
 		t.Fatalf("runCGCapture(version) failed: %v", err)
@@ -58,7 +56,6 @@ func TestRunCGCaptureWithCodegraph(t *testing.T) {
 }
 
 func TestRunCGCaptureExitError(t *testing.T) {
-	// Non-existent subcommand should produce an error.
 	_, err := runCGCapture([]string{"nonexistent-command-that-definitely-does-not-exist"})
 	if err == nil {
 		t.Fatal("runCGCapture with bad subcommand: expected error, got nil")
@@ -66,7 +63,6 @@ func TestRunCGCaptureExitError(t *testing.T) {
 }
 
 func TestRunCGError(t *testing.T) {
-	// runCG should return TextErrorResult on bad subcommand.
 	res := runCG([]string{"nonexistent-command-that-definitely-does-not-exist"})
 	if !res.IsError {
 		t.Fatal("runCG with bad subcommand: expected IsError=true")
@@ -96,7 +92,6 @@ func TestDebouncerCoalescesRapidTriggers(t *testing.T) {
 		mu.Unlock()
 	})
 
-	// Three rapid triggers — should coalesce into one execution.
 	d.Trigger()
 	d.Trigger()
 	d.Trigger()
@@ -112,7 +107,6 @@ func TestDebouncerCoalescesRapidTriggers(t *testing.T) {
 }
 
 func TestDebouncerFirstTriggerNoPanic(t *testing.T) {
-	// First call to Trigger on a fresh Debouncer (timer is nil).
 	d := NewDebouncer(10*time.Millisecond, func() {})
 	d.Trigger()
 	time.Sleep(20 * time.Millisecond)
@@ -129,11 +123,8 @@ func TestEnsureDB_EmptyProjDir(t *testing.T) {
 }
 
 func TestEnsureDB_NoDatabase_ShowsInitError(t *testing.T) {
-	// When codegraph CLI is unavailable, ensureDB returns an init error.
 	dir := t.TempDir()
 	err := ensureDB(dir)
-	// codegraph may or may not be installed in the test env.
-	// Either way, the error should mention "auto-init" or be nil.
 	if err != nil && !strings.Contains(err.Error(), "auto-init") {
 		t.Errorf("unexpected error message: %v", err)
 	}
@@ -164,7 +155,6 @@ func TestAutoSyncInterceptorTriggersOnEditWriteBash(t *testing.T) {
 		mu.Unlock()
 	})
 
-	// Simulate the InterceptToolCallX closure from main().
 	interceptor := func(tool string) {
 		switch tool {
 		case "edit", "write", "bash":
@@ -172,7 +162,6 @@ func TestAutoSyncInterceptorTriggersOnEditWriteBash(t *testing.T) {
 		}
 	}
 
-	// edit should trigger.
 	interceptor("edit")
 	time.Sleep(30 * time.Millisecond)
 	mu.Lock()
@@ -181,7 +170,6 @@ func TestAutoSyncInterceptorTriggersOnEditWriteBash(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// write should trigger.
 	interceptor("write")
 	time.Sleep(30 * time.Millisecond)
 	mu.Lock()
@@ -190,7 +178,6 @@ func TestAutoSyncInterceptorTriggersOnEditWriteBash(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// bash should trigger.
 	interceptor("bash")
 	time.Sleep(30 * time.Millisecond)
 	mu.Lock()
@@ -214,7 +201,6 @@ func TestAutoSyncInterceptorDoesNotTriggerOnOtherTools(t *testing.T) {
 		}
 	}
 
-	// Non-matching tools should not trigger the debouncer.
 	interceptor("read")
 	interceptor("skill")
 	interceptor("codegraph_search")
@@ -237,15 +223,43 @@ func TestDebouncerSequentialTriggers(t *testing.T) {
 	})
 
 	d.Trigger()
-	time.Sleep(60 * time.Millisecond) // let first fire
+	time.Sleep(60 * time.Millisecond)
 
 	d.Trigger()
-	time.Sleep(60 * time.Millisecond) // let second fire
+	time.Sleep(60 * time.Millisecond)
 
 	mu.Lock()
 	got := len(calls)
 	mu.Unlock()
 	if got != 2 {
 		t.Fatalf("expected 2 sequential executions, got %d", got)
+	}
+}
+
+func TestRelPath_AbsoluteInsideProject(t *testing.T) {
+	rel := relPath("/home/user/proj/src/main.go", "/home/user/proj")
+	if rel != "src/main.go" {
+		t.Errorf("relPath = %q, want %q", rel, "src/main.go")
+	}
+}
+
+func TestRelPath_AlreadyRelative(t *testing.T) {
+	rel := relPath("src/main.go", "/home/user/proj")
+	if rel != "src/main.go" {
+		t.Errorf("relPath = %q, want %q", rel, "src/main.go")
+	}
+}
+
+func TestRelPath_OutsideProject(t *testing.T) {
+	rel := relPath("/other/path/main.go", "/home/user/proj")
+	if !strings.HasPrefix(rel, "..") {
+		t.Errorf("relPath = %q, want relative path starting with ..", rel)
+	}
+}
+
+func TestRelPath_EmptyProjDir(t *testing.T) {
+	rel := relPath("/tmp/foo.go", "")
+	if rel != "/tmp/foo.go" {
+		t.Errorf("relPath = %q, want original path", rel)
 	}
 }

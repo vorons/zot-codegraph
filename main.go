@@ -23,7 +23,7 @@ const execTimeout = 30 * time.Second
 // Debouncer wraps a function with a debounce timer.
 // Multiple rapid Trigger() calls reset the timer so fn runs once
 // after the last trigger.
-// ponytail: single-goroutine safe via mu; does not guarantee
+// ponytail: multi-goroutine safe via mu; does not guarantee
 // execution if Stop is called externally (not exposed).
 type Debouncer struct {
 	delay time.Duration
@@ -50,7 +50,7 @@ func (d *Debouncer) Trigger() {
 }
 
 func main() {
-	e := ext.New("zot-codegraph", "1.4.0")
+	e := ext.New("zot-codegraph", "1.6.1")
 
 	var (
 		mu      sync.Mutex
@@ -114,6 +114,9 @@ func main() {
 
 			switch subcmd {
 			case "sync":
+				if err := ensureDB(pd); err != nil {
+					return ext.Errorf("sync failed: %s", err)
+				}
 				// codegraph sync takes path as positional arg, not --path
 				cmd := []string{"sync"}
 				if pd != "" {
@@ -126,6 +129,9 @@ func main() {
 				return ext.Display(out)
 
 			case "status":
+				if err := ensureDB(pd); err != nil {
+					return ext.Errorf("status failed: %s", err)
+				}
 				// codegraph status takes path as positional arg, not --path
 				cmd := []string{"status"}
 				if pd != "" {
@@ -138,6 +144,9 @@ func main() {
 				return ext.Display(out)
 
 			case "files":
+				if err := ensureDB(pd); err != nil {
+					return ext.Errorf("files failed: %s", err)
+				}
 				// codegraph files uses --path, not positional
 				cmd := buildCmd(pd, "files")
 				out, err := runCGCapture(cmd)
@@ -147,6 +156,9 @@ func main() {
 				return ext.Display(out)
 
 			case "reindex":
+				if err := ensureDB(pd); err != nil {
+					return ext.Errorf("reindex failed: %s", err)
+				}
 				// codegraph index takes path as positional arg, not --path
 				cmd := []string{"index"}
 				if pd != "" {
@@ -287,10 +299,11 @@ func main() {
 		},
 	)
 
-	// codegraph_node — symbol source + caller/callee trail
+	// codegraph_node — symbol source + caller/callee trail, or file reader
 	e.Tool("codegraph_node",
 		"Get one symbol's full definition source plus its caller and callee trail. "+
 			"Also works as a file reader with line numbers and dependent symbols. "+
+			"Use instead of read for code files — returns the same content plus symbol boundaries. "+
 			"Use when you need a specific function/class definition and its connections.",
 		json.RawMessage(`{
 			"type": "object",
@@ -319,7 +332,7 @@ func main() {
 			}
 			cmd := buildCmd(getProjDir(), "node")
 			if in.File != "" {
-				cmd = append(cmd, "--file", in.File)
+				cmd = append(cmd, "--file", relPath(in.File, getProjDir()))
 			}
 			if in.Offset > 0 {
 				cmd = append(cmd, "--offset", fmt.Sprintf("%d", in.Offset))
@@ -486,7 +499,9 @@ func main() {
 			if in.Filter != "" {
 				cmd = append(cmd, "--filter", in.Filter)
 			}
-			cmd = append(cmd, strings.Fields(in.Files)...)
+			for _, f := range strings.Fields(in.Files) {
+				cmd = append(cmd, relPath(f, getProjDir()))
+			}
 			e.Logf("affected: files=%q depth=%d filter=%q", in.Files, in.Depth, in.Filter)
 			return runCG(cmd)
 		},
@@ -536,6 +551,19 @@ func main() {
 	if err := e.Run(); err != nil {
 		e.Logf("fatal: %v", err)
 	}
+}
+
+// relPath converts an absolute path to a project-relative path.
+// If the path is already relative or outside the project, returns it unchanged.
+func relPath(path, projDir string) string {
+	if projDir == "" || !filepath.IsAbs(path) {
+		return path
+	}
+	rel, err := filepath.Rel(projDir, path)
+	if err != nil {
+		return path
+	}
+	return rel
 }
 
 // ensureDB ensures the codegraph database exists in the project.
@@ -590,6 +618,11 @@ func runCG(args []string) ext.ToolResult {
 func runCGCapture(args []string) (string, error) {
 	out, err := execCodegraph(args...)
 	if err != nil {
+		// If the process was killed by timeout, report that instead of
+		// partial output, which may be misleading.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", fmt.Errorf("timeout after %s", execTimeout)
+		}
 		msg := strings.TrimSpace(string(out))
 		if msg == "" {
 			msg = err.Error()

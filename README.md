@@ -4,7 +4,7 @@
 
 ## Features
 
-- **9 LLM tools**: `codegraph_search`, `codegraph_explore`, `codegraph_impact`,
+- **10 LLM tools**: `codegraph_search`, `codegraph_explore`, `codegraph_impact`,
   `codegraph_node`, `codegraph_files`, `codegraph_callers`, `codegraph_callees`,
   `codegraph_affected`, `codegraph_sync`, `codegraph_status`
 - **Auto-sync**: debounced `codegraph sync` triggered automatically after
