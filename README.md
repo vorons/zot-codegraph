@@ -1,6 +1,6 @@
 # zot-codegraph
 
-[CodeGraph](https://github.com/patriceckhart/codegraph) LLM tools for the zot agent.
+[CodeGraph](https://github.com/colbymchenry/codegraph) LLM tools for the zot agent.
 
 ## Features
 
